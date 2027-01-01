@@ -29,7 +29,6 @@ export default function AudioMode({ lineup }) {
 
 const synth = window.speechSynthesis;
 const defaults = {
-  recorded: false,
   voice: "",
   rate: 1,
   key: false,
@@ -250,20 +249,19 @@ function Stage({ lineup, cues, close }) {
     if (prefs.buzz) navigator.vibrate?.(25);
     function announce() {
       if (token !== current.token) return;
-      if (!prefs.recorded || !item.url) return speak(item.name, token);
+      if (!item.url) return speak(item.name, token);
       const audio = new Audio(item.url);
       current.audio = audio;
-      function fallback() {
+      function recordingFailed() {
         if (token !== current.token || current.audio !== audio) return;
         audio.pause();
         current.audio = null;
-        report("Clip unavailable. Reading the title.");
-        speak(item.name, token);
+        report("Recording unavailable. Tap Repeat to retry.");
       }
-      audio.onerror = fallback;
-      audio.play().catch(fallback);
+      audio.onerror = recordingFailed;
+      audio.play().catch(recordingFailed);
       setTimeout(() => {
-        if (!audio.currentTime && !audio.ended) fallback();
+        if (!audio.currentTime && !audio.ended) recordingFailed();
       }, 4500);
     }
     if (!started && prefs.key && lineup.key && !item.heading && !item.end) {
@@ -321,17 +319,7 @@ function Stage({ lineup, cues, close }) {
       </small>
       {settings ? (
         <section className="cf-options">
-          <label>
-            Playback
-            <select
-              value={prefs.recorded ? "clips" : "speech"}
-              onChange={(e) => change("recorded", e.target.value === "clips")}
-            >
-              <option value="speech">Speak titles</option>
-              <option value="clips">My recordings first</option>
-            </select>
-          </label>
-          <small>Missing clips and section headings use speech.</small>
+          <small>Recordings play automatically. Songs without recordings and section headings use speech.</small>
           <label>
             Voice
             <select
@@ -435,7 +423,7 @@ function Stage({ lineup, cues, close }) {
               </span>
             )}
             <small>
-              {prefs.recorded && cue.url ? "My recording" : "Spoken cue"}
+              {cue.url ? "My recording" : "Spoken cue"}
             </small>
           </div>
           <footer>
