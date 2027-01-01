@@ -1,3 +1,7 @@
+import { wavRecorder } from "./wavRecorder";
+import Mic from "@mui/icons-material/MicRounded";
+import Upload from "@mui/icons-material/FileUploadOutlined";
+import Stop from "@mui/icons-material/StopRounded";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { uploadAudioToCloudinary } from "../../lib/cloudinaryUpload";
@@ -13,7 +17,8 @@ export default function SongAudio({ song, onChange }) {
         aria-label={"Audio for " + song.name}
         onClick={() => setOpen(true)}
       >
-        {song.url ? "✓ Audio" : "+ Audio"}
+        <Mic fontSize="small" />
+        {song.url ? "Edit audio" : "Add audio"}
       </button>
       {open &&
         createPortal(
@@ -44,6 +49,7 @@ function Recorder({ song, close, save }) {
     const el = dialog.current;
     el.showModal();
     return () => {
+      if (recorder.current?.state === "recording") recorder.current.stop();
       recorder.current?.stream.getTracks().forEach((t) => t.stop());
       el.close();
     };
@@ -55,18 +61,65 @@ function Recorder({ song, close, save }) {
     return () => URL.revokeObjectURL(url);
   }, [clip]);
 
+  const [seconds, setSeconds] = useState(0);
+  const fileInput = useRef(null);
+  useEffect(() => {
+    if (phase !== "Recording") return;
+    const interval = setInterval(() => setSeconds((n) => n + 1), 1000);
+    return () => clearInterval(interval);
+  }, [phase]);
+
   async function record() {
+    setSeconds(0);
     preview.current?.pause();
     setError("");
     setPhase("Opening microphone…");
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setPhase("");
+        return setError(
+          "This app cannot open the microphone. Upload a saved voice note.",
+        );
+      }
+      const request = () =>
+        navigator.mediaDevices.getUserMedia({ audio: true });
+      try {
+        stream = await request();
+      } catch (error) {
+        if (error.name !== "NotAllowedError") throw error;
+        setPhase("Allow microphone access in Android…");
+        // The wrapper denies WebView's first request before asking Android.
+        for (let i = 0; i < 40 && dialog.current; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          if (!dialog.current) return;
+          const permission = await navigator.permissions
+            ?.query({ name: "microphone" })
+            .catch(() => null);
+          if (
+            permission?.state === "granted" ||
+            (i >= 4 && document.hasFocus())
+          )
+            break;
+        }
+        if (!dialog.current) return;
+        stream = await request();
+      }
       if (!dialog.current) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
-      const mic = new MediaRecorder(stream);
+      const mimeType = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+      ].find((type) => window.MediaRecorder?.isTypeSupported?.(type));
+      let mic;
+      try {
+        mic = new MediaRecorder(stream, mimeType ? { mimeType } : {});
+      } catch {
+        mic = wavRecorder(stream);
+      }
       recorder.current = mic;
       const chunks = [];
       mic.ondataavailable = (e) => {
@@ -80,11 +133,13 @@ function Recorder({ song, close, save }) {
         if (!dialog.current) return;
         if (!chunks.length) return setError("No audio captured. Try again.");
         const type = mic.mimeType || chunks[0].type;
-        const ext = type.includes("mp4")
-          ? "m4a"
-          : type.includes("ogg")
-            ? "ogg"
-            : "webm";
+        const ext = type.includes("wav")
+          ? "wav"
+          : type.includes("mp4")
+            ? "m4a"
+            : type.includes("ogg")
+              ? "ogg"
+              : "webm";
         setClip(new File(chunks, "cue." + ext, { type }));
       };
       mic.start();
@@ -92,10 +147,18 @@ function Recorder({ song, close, save }) {
         if (mic.state === "recording") mic.stop();
       }, 30000);
       setPhase("Recording");
-    } catch {
+    } catch (error) {
       stream?.getTracks().forEach((t) => t.stop());
       setPhase("");
-      setError("Check microphone permission or choose an audio file.");
+      setError(
+        error.name === "NotAllowedError"
+          ? "Open Android Settings → Apps → ChoirFlow → Permissions → Microphone. Allow while using the app, then tap Record again."
+          : error.name === "NotReadableError"
+            ? "Microphone busy. Close other recording apps and try again."
+            : "Could not start recording (" +
+              error.name +
+              "). You can still upload a voice note.",
+      );
     }
   }
 
@@ -121,18 +184,39 @@ function Recorder({ song, close, save }) {
         if (phase !== "Uploading…") close();
       }}
     >
+      <strong>SONG AUDIO</strong>
       <h2>{song.name || "Song audio"}</h2>
-      <p>Record up to 30 seconds or choose an audio file.</p>
+      <p>Record up to 30 seconds or upload a clip.</p>
       {src && !phase && <audio ref={preview} controls src={src} />}
-      {phase && <p role="status">{phase}</p>}
+      {phase && (
+        <p className="cf-progress" role="status">
+          {phase}
+          {phase === "Recording" &&
+            " · 0:" + String(seconds).padStart(2, "0") + " / 0:30"}
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       {phase === "Recording" && (
-        <button onClick={() => recorder.current.stop()}>Stop recording</button>
+        <button className="cf-end" onClick={() => recorder.current.stop()}>
+          <Stop />
+          Stop recording
+        </button>
       )}
       {!phase && (
         <>
-          <button onClick={record}>Record</button>
+          <div className="cf-actions">
+            <button className="cf-main" onClick={record}>
+              <Mic />
+              Record
+            </button>
+            <button onClick={() => fileInput.current.click()}>
+              <Upload />
+              Upload
+            </button>
+          </div>
           <input
+            ref={fileInput}
+            hidden
             type="file"
             accept="audio/*"
             aria-label="Choose audio"
@@ -153,14 +237,28 @@ function Recorder({ song, close, save }) {
             }}
           />
           <p>
-            Attach uploads to Cloudinary. Anyone with the clip link can listen.
-            Save the lineup to keep your changes.
+            {clip && (
+              <b>
+                {clip.name}
+                <br />
+              </b>
+            )}
+            Anyone with the uploaded clip link can listen. Save your lineup
+            after attaching.
           </p>
-          {clip && <button onClick={attach}>Attach audio</button>}
+          {clip && (
+            <button className="cf-main" onClick={attach}>
+              Attach audio
+            </button>
+          )}
           {song.url && <button onClick={() => save("")}>Detach audio</button>}
         </>
       )}
-      <button disabled={phase === "Uploading…"} onClick={close}>
+      <button
+        className="cf-cancel"
+        disabled={phase === "Uploading…"}
+        onClick={close}
+      >
         Cancel
       </button>
     </dialog>
