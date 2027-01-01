@@ -1,3 +1,9 @@
+import SkipPrevious from "@mui/icons-material/SkipPreviousRounded";
+import SkipNext from "@mui/icons-material/SkipNextRounded";
+import Replay from "@mui/icons-material/ReplayRounded";
+import Play from "@mui/icons-material/PlayArrowRounded";
+import Headphones from "@mui/icons-material/HeadphonesRounded";
+import Stop from "@mui/icons-material/StopRounded";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { makeCues } from "./cues";
@@ -10,7 +16,7 @@ export default function AudioMode({ lineup }) {
   return (
     <>
       <button className="btn primary cf-start" onClick={() => setOpen(true)}>
-        Audio Mode
+        <Headphones /> Audio Mode
       </button>
       {open &&
         createPortal(
@@ -46,6 +52,11 @@ function write(key, value) {
 }
 function silence(player) {
   player.token++;
+  if (player.source) {
+    player.source.onended = null;
+    player.source.stop();
+    player.source = null;
+  }
   player.audio?.pause();
   player.audio = null;
   synth?.cancel();
@@ -86,11 +97,22 @@ function Stage({ lineup, cues, close }) {
     const el = dialog.current;
     const current = player.current;
     el.showModal();
+    if (!synth && window.Worker) {
+      current.worker = new Worker(
+        new URL("./voice.worker.js", import.meta.url),
+        { type: "module" },
+      );
+      current.worker.postMessage({});
+    }
     const refresh = () => setVoices(synth.getVoices());
     synth?.addEventListener("voiceschanged", refresh);
     return () => {
       clearTimeout(touch.current?.timer);
       silence(current);
+      current.worker?.terminate();
+      current.worker = null;
+      current.context?.close();
+      current.context = null;
       synth?.removeEventListener("voiceschanged", refresh);
       el.close();
     };
@@ -129,18 +151,72 @@ function Stage({ lineup, cues, close }) {
 
   function speak(text, token, done) {
     if (token !== player.current.token) return;
-    if (!synth) return report("Speech unavailable. Try another browser.");
+    const current = player.current;
+    function builtIn() {
+      if (token !== current.token) return;
+      const failed = () => {
+        if (token === current.token)
+          report("Voice could not load. Check your connection and tap Repeat.");
+      };
+      try {
+        current.context ??= new AudioContext();
+        const ctx = current.context;
+        const unlocked = ctx.resume();
+        unlocked.catch(failed);
+        current.worker ??= new Worker(
+          new URL("./voice.worker.js", import.meta.url),
+          { type: "module" },
+        );
+        const worker = current.worker;
+        report("Preparing voice…");
+        worker.onerror = () => {
+          worker.terminate();
+          current.worker = null;
+          failed();
+        };
+        worker.onmessage = async ({ data }) => {
+          if (token !== current.token || data.token !== token) return;
+          if (data.error) return failed();
+          try {
+            const buffer = await ctx.decodeAudioData(data.buffer);
+            await unlocked;
+            if (token !== current.token) return;
+            const source = ctx.createBufferSource();
+            current.source = source;
+            source.buffer = buffer;
+            source.playbackRate.value = Number(prefs.rate);
+            source.connect(ctx.destination);
+            source.onended = () => {
+              if (token === current.token) {
+                current.source = null;
+                done?.();
+              }
+            };
+            source.start();
+            report("");
+          } catch {
+            failed();
+          }
+        };
+        worker.postMessage({ text, token });
+      } catch {
+        failed();
+      }
+    }
+    if (!synth || !window.SpeechSynthesisUtterance || prefs.voice === "local")
+      return builtIn();
     const message = new SpeechSynthesisUtterance(text);
     message.voice = voices.find((v) => v.voiceURI === prefs.voice) || null;
     message.rate = Number(prefs.rate);
     message.onend = () => {
       if (token === player.current.token) done?.();
     };
-    message.onerror = () => {
-      if (token === player.current.token)
-        report("Speech failed. Check your voice settings.");
-    };
-    synth.speak(message);
+    message.onerror = builtIn;
+    try {
+      synth.speak(message);
+    } catch {
+      builtIn();
+    }
   }
 
   function play(index) {
@@ -243,7 +319,8 @@ function Stage({ lineup, cues, close }) {
               value={prefs.voice}
               onChange={(e) => change("voice", e.target.value)}
             >
-              <option value="">Device default</option>
+              {synth && <option value="">Device default</option>}
+              <option value="local">ChoirFlow English</option>
               {voices.map((v) => (
                 <option key={v.voiceURI} value={v.voiceURI}>
                   {v.name} · {v.lang}
@@ -325,6 +402,14 @@ function Stage({ lineup, cues, close }) {
               </span>
             )}
             <h1>{cue.name}</h1>
+            <div aria-hidden="true" className="cf-wave">
+              {[
+                3, 6, 11, 6, 18, 25, 12, 34, 20, 10, 24, 44, 31, 16, 26, 12, 32,
+                20, 9, 14, 7, 4,
+              ].map((height, i) => (
+                <i key={i} style={{ height }} />
+              ))}
+            </div>
             {cue.heading && (
               <span>
                 {cue.count} {cue.count === 1 ? "song" : "songs"}
@@ -336,18 +421,24 @@ function Stage({ lineup, cues, close }) {
           </div>
           <footer>
             <button disabled={!position} onClick={() => play(position - 1)}>
+              <SkipPrevious fontSize="large" />
               Previous
             </button>
             <button className="cf-play" onClick={() => play(position)}>
+              {started ? <Replay /> : <Play />}
               {started ? "Repeat" : position ? "Resume" : "Play"}
             </button>
             <button disabled={cue.end} onClick={() => play(position + 1)}>
+              <SkipNext fontSize="large" />
               Next
             </button>
           </footer>
           <small>Swipe left for next · Right for previous</small>
           <small>Tap to repeat · Hold to stop</small>
-          <button onClick={stop}>Stop audio</button>
+          <button className="cf-stop" onClick={stop}>
+            <Stop />
+            Stop audio
+          </button>
         </>
       )}
       <small role="status">
