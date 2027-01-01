@@ -1,3 +1,5 @@
+import SongAudio from "./Components/lineup/SongAudio";
+import { rows, serialize } from "./Components/lineup/cues";
 import React, { useEffect, useMemo, useState } from "react";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import AddCircleIcon from "@mui/icons-material/AddCircle";
@@ -67,17 +69,13 @@ export default function EditLineUp({ id, onBack }) {
           setKeySel(draft.keySel || "");
           setWorshipInput(draft.worshipInput || "");
           setPraiseInput(draft.praiseInput || "");
-          setWorshipList(
-            Array.isArray(draft.worshipList) ? draft.worshipList : [],
-          );
-          setPraiseList(
-            Array.isArray(draft.praiseList) ? draft.praiseList : [],
-          );
+          setWorshipList(rows(draft.worshipList, draft.songAudio?.worship));
+          setPraiseList(rows(draft.praiseList, draft.songAudio?.praise));
         } else {
           setTitle(data.title || "");
           setKeySel(data.key || "");
-          setWorshipList(Array.isArray(data.worship) ? data.worship : []);
-          setPraiseList(Array.isArray(data.praise) ? data.praise : []);
+          setWorshipList(rows(data.worship, data.songAudio?.worship));
+          setPraiseList(rows(data.praise, data.songAudio?.praise));
         }
       } finally {
         setLoading(false);
@@ -96,8 +94,7 @@ export default function EditLineUp({ id, onBack }) {
       keySel,
       worshipInput,
       praiseInput,
-      worshipList,
-      praiseList,
+      ...serialize(worshipList, praiseList, true),
     });
   }, [
     draftKey,
@@ -114,21 +111,21 @@ export default function EditLineUp({ id, onBack }) {
   const addWorship = () => {
     const v = worshipInput.trim();
     if (!v) return;
-    setWorshipList((prev) => [...prev, v]);
+    setWorshipList((prev) => [...prev, ...rows([v])]);
     setWorshipInput("");
   };
 
   const addPraise = () => {
     const v = praiseInput.trim();
     if (!v) return;
-    setPraiseList((prev) => [...prev, v]);
+    setPraiseList((prev) => [...prev, ...rows([v])]);
     setPraiseInput("");
   };
 
   const updateWorshipText = (idx, value) => {
     setWorshipList((prev) => {
       const next = [...prev];
-      next[idx] = value;
+      next[idx] = { ...next[idx], name: value };
       return next;
     });
   };
@@ -136,7 +133,7 @@ export default function EditLineUp({ id, onBack }) {
   const updatePraiseText = (idx, value) => {
     setPraiseList((prev) => {
       const next = [...prev];
-      next[idx] = value;
+      next[idx] = { ...next[idx], name: value };
       return next;
     });
   };
@@ -171,8 +168,7 @@ export default function EditLineUp({ id, onBack }) {
     await updateDoc(doc(db, "users", auth.currentUser.uid, "lineups", id), {
       title: title.trim() || "",
       key: keySel,
-      worship: worshipList,
-      praise: praiseList,
+      ...serialize(worshipList, praiseList),
     });
     clearDraft(draftKey);
 
@@ -283,7 +279,7 @@ export default function EditLineUp({ id, onBack }) {
         <div className="lineup-edit__list">
           {worshipList.map((w, i) => (
             <div
-              key={`${w}-${i}`}
+              key={w.id}
               className="lineup-edit__item"
               draggable
               onDragStart={() => setDragWorshipIndex(i)}
@@ -300,7 +296,7 @@ export default function EditLineUp({ id, onBack }) {
 
               <input
                 className="input lineup-edit__itemInput"
-                value={w}
+                value={w.name}
                 onChange={(e) => updateWorshipText(i, e.target.value)}
               />
 
@@ -313,6 +309,11 @@ export default function EditLineUp({ id, onBack }) {
               >
                 <DeleteIcon />
               </button>
+              <SongAudio song={w} onChange={url =>
+                setWorshipList(list => list.map(song =>
+                  song.id === w.id ? { ...song, url } : song
+                ))
+              } />
             </div>
           ))}
         </div>
@@ -348,7 +349,7 @@ export default function EditLineUp({ id, onBack }) {
         <div className="lineup-edit__list">
           {praiseList.map((p, i) => (
             <div
-              key={`${p}-${i}`}
+              key={p.id}
               className="lineup-edit__item"
               draggable
               onDragStart={() => setDragPraiseIndex(i)}
@@ -365,7 +366,7 @@ export default function EditLineUp({ id, onBack }) {
 
               <input
                 className="input lineup-edit__itemInput"
-                value={p}
+                value={p.name}
                 onChange={(e) => updatePraiseText(i, e.target.value)}
               />
 
@@ -378,6 +379,11 @@ export default function EditLineUp({ id, onBack }) {
               >
                 <DeleteIcon />
               </button>
+              <SongAudio song={p} onChange={url =>
+                setPraiseList(list => list.map(song =>
+                  song.id === p.id ? { ...song, url } : song
+                ))
+              } />
             </div>
           ))}
         </div>

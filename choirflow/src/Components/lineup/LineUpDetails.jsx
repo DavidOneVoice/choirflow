@@ -1,3 +1,4 @@
+import AudioMode from "./AudioMode";
 import React from "react";
 import { auth, db } from "../../firebase/firebase";
 import { deleteDoc, doc } from "firebase/firestore";
@@ -74,6 +75,7 @@ export default function LineUpDetails({ id, onBack, onEdit, onShareInChat }) {
           </div>
         </div>
       </header>
+      <AudioMode key={id} lineup={lineup} />
 
       {lineup.worship?.length > 0 && (
         <section className="lineup-details__section">
