@@ -52,11 +52,8 @@ function write(key, value) {
 }
 function silence(player) {
   player.token++;
-  if (player.source) {
-    player.source.onended = null;
-    player.source.stop();
-    player.source = null;
-  }
+  player.cancelCue?.();
+  player.cancelCue=null;
   player.audio?.pause();
   player.audio = null;
   synth?.cancel();
@@ -111,8 +108,7 @@ function Stage({ lineup, cues, close }) {
       silence(current);
       current.worker?.terminate();
       current.worker = null;
-      current.context?.close();
-      current.context = null;
+
       synth?.removeEventListener("voiceschanged", refresh);
       el.close();
     };
@@ -154,54 +150,77 @@ function Stage({ lineup, cues, close }) {
     const current = player.current;
     function builtIn() {
       if (token !== current.token) return;
-      const failed = () => {
-        if (token === current.token)
-          report("Voice could not load. Check your connection and tap Repeat.");
+      current.cancelCue?.();
+      const abort = new AbortController();
+      const active = () => token === current.token && !abort.signal.aborted;
+      let url, timer, online = false;
+      const cancel = () => {
+        abort.abort();
+        clearTimeout(timer);
+        if(url) URL.revokeObjectURL(url);
       };
-      try {
-        current.context ??= new AudioContext();
-        const ctx = current.context;
-        const unlocked = ctx.resume();
-        unlocked.catch(failed);
-        current.worker ??= new Worker(
-          new URL("./voice.worker.js", import.meta.url),
-          { type: "module" },
-        );
-        const worker = current.worker;
-        report("Preparing voice…");
-        worker.onerror = () => {
-          worker.terminate();
-          current.worker = null;
-          failed();
-        };
-        worker.onmessage = async ({ data }) => {
-          if (token !== current.token || data.token !== token) return;
-          if (data.error) return failed();
-          try {
-            const buffer = await ctx.decodeAudioData(data.buffer);
-            await unlocked;
-            if (token !== current.token) return;
-            const source = ctx.createBufferSource();
-            current.source = source;
-            source.buffer = buffer;
-            source.playbackRate.value = Number(prefs.rate);
-            source.connect(ctx.destination);
-            source.onended = () => {
-              if (token === current.token) {
-                current.source = null;
-                done?.();
-              }
-            };
-            source.start();
-            report("");
-          } catch {
-            failed();
-          }
-        };
-        worker.postMessage({ text, token });
-      } catch {
-        failed();
+      current.cancelCue = cancel;
+      function fail(message) {
+        if(!active())return;
+        cancel();
+        current.audio?.pause();
+        report(message);
       }
+      function playWav(buffer) {
+        if(!active())return;
+        clearTimeout(timer);
+        url = URL.createObjectURL(new Blob([buffer],{type:"audio/wav"}));
+        const audio = new Audio(url);
+        current.audio = audio;
+        audio.playbackRate = Number(prefs.rate);
+        const blocked = () => fail("Playback did not start. Tap Repeat to retry.");
+        timer = setTimeout(blocked, 4000);
+        audio.onerror = blocked;
+        audio.onplaying = () => {
+          if(!active())return audio.pause();
+          clearTimeout(timer);
+          report("");
+        };
+        audio.onended = () => {
+          if(!active())return;
+          cancel();
+          done?.();
+        };
+        audio.play().catch(blocked);
+      }
+      async function serverCue() {
+        if(!active() || online)return;
+        online=true;
+        clearTimeout(timer);
+        report("Loading spoken cue…");
+        const unavailable=()=>fail("Voice unavailable. Check your connection and tap Repeat.");
+        timer=setTimeout(unavailable,8000);
+        try {
+          const response=await fetch("/.netlify/functions/spoken-cue",{
+            method:"POST",headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({text}),signal:abort.signal
+          });
+          if(!response.ok || !response.headers.get("content-type")?.includes("audio/wav"))return unavailable();
+          playWav(await response.arrayBuffer());
+        } catch { unavailable(); }
+      }
+      try {
+        current.worker ??= new Worker(new URL("./voice.worker.js",import.meta.url),{type:"module"});
+        const worker=current.worker;
+        report("Preparing voice…");
+        timer=setTimeout(serverCue,3500);
+        worker.onerror=()=>{
+          worker.terminate();
+          current.worker=null;
+          serverCue();
+        };
+        worker.onmessage=({data})=>{
+          if(!active() || online || data.token!==token)return;
+          if(data.error)return serverCue();
+          playWav(data.buffer);
+        };
+        worker.postMessage({text,token});
+      } catch { serverCue(); }
     }
     if (!synth || !window.SpeechSynthesisUtterance || prefs.voice === "local")
       return builtIn();

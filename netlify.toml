@@ -7,3 +7,7 @@
   from = "/*"
   to = "/index.html"
   status = 200
+
+[functions."spoken-cue"]
+  node_bundler = "esbuild"
+  included_files = ["node_modules/@echogarden/flite-wasi/flite.wasm"]
