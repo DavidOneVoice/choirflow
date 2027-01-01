@@ -1,3 +1,5 @@
+import SongAudio from "./Components/lineup/SongAudio";
+import { rows, serialize } from "./Components/lineup/cues";
 import React, { useEffect, useMemo, useState } from "react";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import AddCircleIcon from "@mui/icons-material/AddCircle";
@@ -48,8 +50,8 @@ export default function LineUps({ onBack, onViewList }) {
     setTitle(draft.title || "");
     setWorshipInput(draft.worshipInput || "");
     setPraiseInput(draft.praiseInput || "");
-    setWorshipList(Array.isArray(draft.worshipList) ? draft.worshipList : []);
-    setPraiseList(Array.isArray(draft.praiseList) ? draft.praiseList : []);
+    setWorshipList(rows(draft.worshipList, draft.songAudio?.worship));
+    setPraiseList(rows(draft.praiseList, draft.songAudio?.praise));
 
     const hasSomething =
       draft.title ||
@@ -71,8 +73,7 @@ export default function LineUps({ onBack, onViewList }) {
       keySel,
       worshipInput,
       praiseInput,
-      worshipList,
-      praiseList,
+      ...serialize(worshipList, praiseList, true),
     });
   }, [
     draftKey,
@@ -87,14 +88,14 @@ export default function LineUps({ onBack, onViewList }) {
   const addWorship = () => {
     const v = worshipInput.trim();
     if (!v) return;
-    setWorshipList((prev) => [...prev, v]);
+    setWorshipList((prev) => [...prev, ...rows([v])]);
     setWorshipInput("");
   };
 
   const addPraise = () => {
     const v = praiseInput.trim();
     if (!v) return;
-    setPraiseList((prev) => [...prev, v]);
+    setPraiseList((prev) => [...prev, ...rows([v])]);
     setPraiseInput("");
   };
 
@@ -115,8 +116,7 @@ export default function LineUps({ onBack, onViewList }) {
     await addDoc(collection(db, "users", auth.currentUser.uid, "lineups"), {
       title: title.trim() || "",
       key: keySel,
-      worship: worshipList,
-      praise: praiseList,
+      ...serialize(worshipList, praiseList),
       createdAt: serverTimestamp(),
     });
 
@@ -219,10 +219,10 @@ export default function LineUps({ onBack, onViewList }) {
 
         <div className="lc__list">
           {worshipList.map((w, i) => (
-            <div key={`${w}-${i}`} className="lc__item">
+            <div key={w.id} className="lc__item">
               <div className="lc__itemText">
                 <span className="lc__index">{i + 1}.</span>
-                <b className="lc__song">{w}</b>
+                <b className="lc__song">{w.name}</b>
               </div>
 
               <button
@@ -234,6 +234,11 @@ export default function LineUps({ onBack, onViewList }) {
               >
                 <CloseIcon />
               </button>
+              <SongAudio song={w} onChange={url =>
+                setWorshipList(list => list.map(song =>
+                  song.id === w.id ? { ...song, url } : song
+                ))
+              } />
             </div>
           ))}
         </div>
@@ -266,10 +271,10 @@ export default function LineUps({ onBack, onViewList }) {
 
         <div className="lc__list">
           {praiseList.map((p, i) => (
-            <div key={`${p}-${i}`} className="lc__item">
+            <div key={p.id} className="lc__item">
               <div className="lc__itemText">
                 <span className="lc__index">{i + 1}.</span>
-                <b className="lc__song">{p}</b>
+                <b className="lc__song">{p.name}</b>
               </div>
 
               <button
@@ -281,6 +286,11 @@ export default function LineUps({ onBack, onViewList }) {
               >
                 <CloseIcon />
               </button>
+              <SongAudio song={p} onChange={url =>
+                setPraiseList(list => list.map(song =>
+                  song.id === p.id ? { ...song, url } : song
+                ))
+              } />
             </div>
           ))}
         </div>
